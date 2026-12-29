@@ -3,19 +3,42 @@
 # Tidal Connect Bridge: Syncs volume and exports metadata for AudioControl2
 # This enables phone volume control and HifiBerry UI metadata display
 
-ALSA_MIXER="Digital"  # HifiBerry DAC+ uses the Digital mixer
+CONFIG_FILE="$(dirname "$(readlink -f "$0")")/Docker/.env"
+. "$(dirname "$(readlink -f "$0")")/lib.sh"
+ALSA_MIXER=$(get_config "$CONFIG_FILE" ALSA_MIXER)  # empty: choose one, see find_mixer
 STATUS_FILE="/tmp/tidal-status.json"
 PREV_VOLUME=-1
 PREV_HASH=""
 
 echo "Starting Tidal Connect bridge..."
-echo "Monitoring speaker controller and syncing to ALSA mixer: $ALSA_MIXER"
+echo "Monitoring speaker controller and syncing to ALSA mixer: ${ALSA_MIXER:-(automatic)}"
 echo "Exporting metadata to: $STATUS_FILE"
 
 # Function to check if container is ready
 is_container_ready() {
     docker ps | grep -q tidal_connect && \
     docker exec tidal_connect pgrep -f "speaker_controller_application" >/dev/null 2>&1
+}
+
+# The sound card of the playback device, from a name such as "HiFiBerry DAC: ... (hw:1,0)"
+find_card() {
+    [[ "$(get_config "$CONFIG_FILE" PLAYBACK_DEVICE)" =~ \(hw:([0-9]+), ]] && echo "${BASH_REMATCH[1]}" || echo 0
+}
+
+# The card's volume control: "Digital" on most HiFiBerry DACs, "PCM", "Master" or its own name on others
+find_mixer() {
+    local controls name
+    controls=$(docker exec tidal_connect amixer -c "$1" scontents 2>/dev/null | tr -d '\r' | awk -F"'" '
+        /^Simple mixer control/ { name = $2 }
+        /Capabilities:.*(pvolume|[ ]volume)/ { print name }')
+    for name in Digital PCM Master Speaker Headphone; do
+        grep -qxF "$name" <<<"$controls" && { echo "$name"; return; }
+    done
+    head -n 1 <<<"$controls"
+}
+
+json_escape() {
+    printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 
 # Function to wait for container with retry logic
@@ -45,6 +68,14 @@ wait_for_container() {
 if ! wait_for_container; then
     echo "Exiting: Container not available"
     exit 1
+fi
+
+CARD=$(find_card)
+[ -z "$ALSA_MIXER" ] && ALSA_MIXER=$(find_mixer "$CARD")
+if [ -n "$ALSA_MIXER" ]; then
+    echo "Volume control: $ALSA_MIXER on card $CARD"
+else
+    echo "Card $CARD has no volume control: the phone's volume has no effect"
 fi
 
 CONSECUTIVE_ERRORS=0
@@ -118,16 +149,13 @@ while true; do
     # Update ALSA volume if changed
     if [ "$VOLUME" != "$PREV_VOLUME" ] && [ -n "$VOLUME" ] && [ "$VOLUME" -ge 0 ]; then
         # Map volume: speaker controller shows 0-38 # symbols
-        # Map to ALSA Digital mixer range 0-207
-        ALSA_VALUE=$((VOLUME * 207 / 38))
+        PERCENT=$((VOLUME * 100 / 38))
+        [ "$PERCENT" -gt 100 ] && PERCENT=100
         
-        # Clamp to valid range
-        if [ "$ALSA_VALUE" -gt 207 ]; then
-            ALSA_VALUE=207
+        if [ -n "$ALSA_MIXER" ]; then
+            echo "[$(date '+%H:%M:%S')] Volume changed: $VOLUME/38 -> Setting ALSA $ALSA_MIXER to $PERCENT%"
+            docker exec tidal_connect amixer -c "$CARD" set "$ALSA_MIXER" "$PERCENT%" > /dev/null 2>&1
         fi
-        
-        echo "[$(date '+%H:%M:%S')] Volume changed: $VOLUME/38 -> Setting ALSA $ALSA_MIXER to $ALSA_VALUE/207"
-        docker exec tidal_connect amixer set "$ALSA_MIXER" "$ALSA_VALUE" > /dev/null 2>&1
         
         PREV_VOLUME=$VOLUME
     fi
@@ -138,9 +166,9 @@ while true; do
         TIMESTAMP=$(date +%s)
         
         # Escape quotes in strings for JSON
-        ARTIST_JSON=$(echo "$ARTIST" | sed 's/"/\\"/g')
-        TITLE_JSON=$(echo "$TITLE" | sed 's/"/\\"/g')
-        ALBUM_JSON=$(echo "$ALBUM" | sed 's/"/\\"/g')
+        ARTIST_JSON=$(json_escape "$ARTIST")
+        TITLE_JSON=$(json_escape "$TITLE")
+        ALBUM_JSON=$(json_escape "$ALBUM")
         
         # Write JSON status file (atomic write via temp file)
         cat > "${STATUS_FILE}.tmp" <<EOF

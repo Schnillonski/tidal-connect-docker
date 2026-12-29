@@ -1,5 +1,25 @@
 # Changelog - Enhanced Tidal Connect Integration
 
+## Installation and reliability fixes
+
+- `tidal.service` didn't start with docker-compose v1 ("restart contains an invalid type", #56): the installer's
+  `eval` removed the quotes from the templates. They are filled in without `eval` now.
+- Installing again kept neither the name nor the audio device. Both stay now, and `-o` names the device
+  for installations without a terminal, which used to loop forever.
+- `select-playback-device` never saved the chosen device (#23, #12).
+- The Tidal program gets the stop signal and can sign off from mDNS. It was killed after 10 seconds before, which
+  left its old name behind and caused name collisions.
+- `wait-for-mdns-clear.sh` never found the device's name, nor any name with a space or an umlaut.
+- The watchdog missed errors when a connection had also ended normally in the same 30 seconds, and
+  restarted without a pause after a failed restart.
+- The volume control and sound card are found automatically instead of always using `Digital` on the first card
+  (#6, #9, #27). Titles with a backslash no longer break the metadata.
+- `reset-tidal.sh` no longer deletes unused Docker networks of other projects.
+- Raspberry Pi OS: works with the Compose plugin and without Beocreate, and says so when it isn't run as root (#48).
+- Image: about 120 MB instead of 575 MB (#13, #51), from signed Debian packages, with current root certificates,
+  and buildable on any machine.
+- `tests/run.sh` tests the scripts, also on GitHub.
+
 ## Major Features Added
 
 ### 1. Phone Volume Control ✅

@@ -1,0 +1,16 @@
+#!/bin/bash
+# stand-in for docker
+echo "docker $*" >> "$FAKE/log"
+case "$*" in
+  *ifi-pa-devs-get*)
+    eol='\n'; [[ "$*" == *" -t"* ]] && eol='\r\n'  # with a terminal, docker sends CR LF
+    printf "device#0=HiFiBerry DAC: a/b & c (hw:1,0)${eol}device#1=default${eol}" ;;
+  "exec tidal_connect amixer -c 0 scontents")
+    printf "Simple mixer control 'Analogue',0\n  Capabilities: pvolume\nSimple mixer control 'Digital',0\n  Capabilities: pvolume pswitch\n" ;;
+  "exec tidal_connect amixer -c 1 scontents")
+    printf "Simple mixer control 'Mic',0\n  Capabilities: cvolume\nSimple mixer control 'DragonFly',0\n  Capabilities: pvolume\n" ;;
+  "exec tidal_connect amixer -c 2 scontents")
+    printf "Simple mixer control 'Tx Source',0\n  Capabilities: enum\n" ;;
+  "inspect -f"*) [ -e "$FAKE/running" ] && echo true || echo false ;;
+  logs*) cat "$FAKE/logs" ;;
+esac

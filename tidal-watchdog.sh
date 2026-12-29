@@ -29,8 +29,8 @@ check_for_errors() {
     
     # Connection loss - only trigger on actual errors, not normal EOF
     # "End of file" (EOF) is normal during connection teardown, so we ignore those
-    if echo "$RECENT_LOGS" | grep -qiE "handle_read_frame error|connection.*refused|connection.*reset|socket.*disconnected" && \
-       ! echo "$RECENT_LOGS" | grep -qiE "asio\.misc:2.*End of file|normal.*shutdown"; then
+    if echo "$RECENT_LOGS" | grep -viE "asio\.misc:2|End of file|normal.*shutdown" | \
+       grep -qiE "handle_read_frame error|connection.*refused|connection.*reset|socket.*disconnected"; then
         echo "connection_lost"
         return
     fi
@@ -93,6 +93,8 @@ restart_service() {
         return 1
     fi
     
+    # From here on, so that a failed restart isn't tried again at once either
+    LAST_RESTART=$current_time
     log "🔄 Restarting Tidal Connect service (Reason: $reason)"
     
     # Stop service if it's running
@@ -129,7 +131,6 @@ restart_service() {
     log "   Waiting for service to become healthy..."
     if wait_for_service_started; then
         log "✓ Service restarted successfully"
-        LAST_RESTART=$current_time
         
         # Restart volume bridge to ensure it reconnects
         systemctl restart tidal-volume-bridge.service 2>/dev/null || true

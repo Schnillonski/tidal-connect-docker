@@ -1,9 +1,11 @@
 #!/bin/bash
 
-CONFIG_FILE=./Docker/CONFIG
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+. ./lib.sh
+CONFIG_FILE=./Docker/.env
 
 ARRAY_DEVICES=()
-DEVICES=$(docker exec -ti tidal_connect /app/ifi-tidal-release/bin/ifi-pa-devs-get 2>/dev/null | grep device#)
+DEVICES=$(docker exec tidal_connect /app/ifi-tidal-release/bin/ifi-pa-devs-get 2>/dev/null | grep device#)
 
 echo ""
 echo "Found output devices..."
@@ -24,10 +26,10 @@ do
 done
 
 while :; do
-    read -ep 'Choose your output Device (0-9): ' number
+    read -ep 'Choose your output Device: ' number || exit 1
     [[ $number =~ ^[[:digit:]]+$ ]] || continue
-    (( ( (number=(10#$number)) <= 9999 ) && number >= 0 )) || continue
-    # Here I'm sure that number is a valid number in the range 0..9999
+    (( ( (number=(10#$number)) < ${#ARRAY_DEVICES[@]} ) && number >= 0 )) || continue
+    # Here I'm sure that number is one of the devices
     # So let's break the infinite loop!
     break
 done
@@ -36,9 +38,8 @@ export PLAYBACK_DEVICE="${ARRAY_DEVICES[$number]}"
 echo ""
 echo "Playback device is set to: ${PLAYBACK_DEVICE}"
 
-CONFIG_FILE=./CONFIG
 if test -f "$CONFIG_FILE"; then
-  sed -i -e "s/^PLAYBACK_DEVICE.*$/PLAYBACK_DEVICE\=${PLAYBACK_DEVICE}/g" Docker/.env
+  set_config "$CONFIG_FILE" PLAYBACK_DEVICE "$PLAYBACK_DEVICE"
   echo "Updated config file..."
   echo ""
   echo "Please restart TIDAL Service for changes to take effect."

@@ -1,5 +1,8 @@
 #!/bin/bash
 
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+. ./lib.sh
+
 log() {
   script=$(basename "$0")
   echo "$(/bin/date) ${HOSTNAME} ${script}[$$]: [$1]: $2"
@@ -42,7 +45,8 @@ usage()
   echo "    [-i <Docker Image>] \\"
   echo "    [-p <build|pull>] \\"
   echo "    [-t <true|false>] \\"
-  echo "    [-c <true|false>"
+  echo "    [-c <true|false>] \\"
+  echo "    [-o <PLAYBACK_DEVICE>]"
   echo ""
   echo "Defaults:"
   echo "  FRIENDLY_NAME:            ${FRIENDLY_NAME_DEFAULT}"
@@ -53,6 +57,7 @@ usage()
   echo "  BUILD_OR_PULL:            ${BUILD_OR_PULL_DEFAULT}"
   echo "  MQA_PASSTHROUGH:          ${MQA_PASSTHROUGH_DEFAULT}"
   echo "  MQA_CODEC:                ${MQA_CODEC_DEFAULT}"
+  echo "  PLAYBACK_DEVICE:          (you are asked, once)"
   echo ""
 
   echo "Example: "
@@ -123,7 +128,11 @@ select_playback_device()
 
   echo ""
   while :; do
-    read -ep "Choose your output Device (0-$((device_count-1))): " number
+    read -ep "Choose your output Device (0-$((device_count-1))): " number || {
+      echo ""
+      log ERROR "No input. Name the device with -o, for example: $0 -o \"${ARRAY_DEVICES[0]}\""
+      exit 1
+    }
     [[ $number =~ ^[[:digit:]]+$ ]] || { echo "Please enter a number."; continue; }
     (( ( (number=(10#$number)) <= $((device_count-1)) ) && number >= 0 )) || { echo "Please enter a number between 0 and $((device_count-1))."; continue; }
     break
@@ -141,16 +150,22 @@ select_playback_device()
 }
 
 
-# define defaults
-FRIENDLY_NAME_DEFAULT=${HOSTNAME}
-MODEL_NAME_DEFAULT=${HOSTNAME}
+# define defaults: what an earlier installation was set to, otherwise these
+UNIT_DIR=${UNIT_DIR:-/etc/systemd/system}
+ENV_FILE="${PWD}/Docker/.env"
+CONFIG_FILE="${PWD}/Docker/CONFIG"
+FRIENDLY_NAME_DEFAULT=$(get_config "$ENV_FILE" FRIENDLY_NAME)
+FRIENDLY_NAME_DEFAULT=${FRIENDLY_NAME_DEFAULT:-${HOSTNAME}}
+MODEL_NAME_DEFAULT=$(get_config "$ENV_FILE" MODEL_NAME)
+MODEL_NAME_DEFAULT=${MODEL_NAME_DEFAULT:-${HOSTNAME}}
 BEOCREATE_SYMLINK_FOLDER_DEFAULT="/opt/beocreate/beo-extensions/tidal"
 DOCKER_DNS_DEFAULT="8.8.8.8"
 DOCKER_IMAGE_DEFAULT="edgecrush3r/tidal-connect:latest"
 BUILD_OR_PULL_DEFAULT="pull"
-MQA_PASSTHROUGH_DEFAULT="false"
-MQA_CODEC_DEFAULT="false"
-PLAYBACK_DEVICE="default"
+MQA_PASSTHROUGH_DEFAULT=$(get_config "$ENV_FILE" MQA_PASSTHROUGH)
+MQA_PASSTHROUGH_DEFAULT=${MQA_PASSTHROUGH_DEFAULT:-false}
+MQA_CODEC_DEFAULT=$(get_config "$ENV_FILE" MQA_CODEC)
+MQA_CODEC_DEFAULT=${MQA_CODEC_DEFAULT:-false}
 
 # override defaults with environment variables, if they have been set
 FRIENDLY_NAME=${FRIENDLY_NAME:-${FRIENDLY_NAME_DEFAULT}}
@@ -161,12 +176,13 @@ DOCKER_IMAGE=${DOCKER_IMAGE:-${DOCKER_IMAGE_DEFAULT}}
 BUILD_OR_PULL=${BUILD_OR_PULL:-${BUILD_OR_PULL_DEFAULT}}
 MQA_PASSTHROUGH=${MQA_PASSTHROUGH:-${MQA_PASSTHROUGH_DEFAULT}}
 MQA_CODEC=${MQA_CODEC:-${MQA_CODEC_DEFAULT}}
+PLAYBACK_DEVICE=${PLAYBACK_DEVICE:-$(get_config "$ENV_FILE" PLAYBACK_DEVICE)}
 
 HELP=${HELP:-0}
 VERBOSE=${VERBOSE:-0}
 
 # override with command line parameters, if defined
-while getopts "hvf:m:b:d:i:p:t:c:" option
+while getopts "hvf:m:b:d:i:p:t:c:o:" option
 do
   case ${option} in
     f)
@@ -193,6 +209,9 @@ do
     c)
       MQA_CODEC=${OPTARG}
       ;;
+    o)
+      PLAYBACK_DEVICE=${OPTARG}
+      ;;
     v)
       VERBOSE=1
       ;;
@@ -205,6 +224,11 @@ do
 done
 
 running_environment
+
+if [ "$(id -u)" -ne 0 ]; then
+  log ERROR "This installs system services. Please run it as root: sudo $0"
+  exit 1
+fi
 
 # Clean up any existing installation state
 if systemctl is-active --quiet tidal.service 2>/dev/null || docker ps -a | grep -q tidal_connect; then
@@ -239,6 +263,11 @@ then
   exit 1
 else
   log INFO "Confirmed that Docker daemon is running."
+fi
+
+if ! COMPOSE=$(find_compose); then
+  log ERROR "Docker Compose is missing. Install docker-compose or the Docker Compose plugin."
+  exit 1
 fi
 
 log INFO "Checking to see if Docker image ${DOCKER_IMAGE} exists."
@@ -288,8 +317,12 @@ if [ "$(docker ps -q -f name=tidal_connect)" ]; then
   ./stop-tidal-service.sh
 fi
 
-log INFO "Select audio output device"
-select_playback_device
+if [ -z "$PLAYBACK_DEVICE" ]; then
+  log INFO "Select audio output device"
+  select_playback_device
+else
+  log INFO "Keeping the audio output device. Run ./select-playback-device to choose another one."
+fi
 
 # Validate that a device was selected
 if [ -z "$PLAYBACK_DEVICE" ]; then
@@ -300,15 +333,10 @@ fi
 log INFO "Playback device set to: ${PLAYBACK_DEVICE}"
 
 log INFO "Creating .env file."
-ENV_FILE="${PWD}/Docker/.env"
-CONFIG_FILE="${PWD}/Docker/CONFIG"
-
-> ${ENV_FILE}
-echo "FRIENDLY_NAME=${FRIENDLY_NAME}" >> ${ENV_FILE}
-echo "MODEL_NAME=${MODEL_NAME}" >> ${ENV_FILE}
-echo "MQA_PASSTHROUGH=${MQA_PASSTHROUGH}" >> ${ENV_FILE}
-echo "MQA_CODEC=${MQA_CODEC}" >> ${ENV_FILE}
-echo "PLAYBACK_DEVICE=${PLAYBACK_DEVICE}" >> ${ENV_FILE}
+touch "${ENV_FILE}"
+for name in FRIENDLY_NAME MODEL_NAME MQA_PASSTHROUGH MQA_CODEC PLAYBACK_DEVICE; do
+  set_config "${ENV_FILE}" "$name" "${!name}"
+done
 log INFO "Finished creating .env file."
 
 if [ -L "${CONFIG_FILE}" ]; then
@@ -320,20 +348,21 @@ ln -s ${ENV_FILE} ${CONFIG_FILE}
 
 # Generate docker-compose.yml
 log INFO "Generating docker-compose.yml."
-eval "echo \"$(cat templates/docker-compose.yml.tpl)\"" > Docker/docker-compose.yml
+render_template templates/docker-compose.yml.tpl DOCKER_IMAGE > Docker/docker-compose.yml
 log INFO "Finished generating docker-compose.yml."
 
 # Enable service
 log INFO  "Enabling TIDAL Connect Service."
-eval "echo \"$(cat templates/tidal.service.tpl)\"" >/etc/systemd/system/tidal.service
+render_template templates/tidal.service.tpl PWD COMPOSE >"${UNIT_DIR}"/tidal.service
 
+systemctl daemon-reload
 systemctl enable tidal.service
 
 log INFO "Finished enabling TIDAL Connect Service."
 
 # Enable volume bridge service
 log INFO  "Enabling TIDAL Connect Volume Bridge Service."
-eval "echo \"$(cat templates/tidal-volume-bridge.service.tpl)\"" >/etc/systemd/system/tidal-volume-bridge.service
+render_template templates/tidal-volume-bridge.service.tpl PWD >"${UNIT_DIR}"/tidal-volume-bridge.service
 
 systemctl enable tidal-volume-bridge.service
 
@@ -341,7 +370,7 @@ log INFO "Finished enabling TIDAL Connect Volume Bridge Service."
 
 # Enable watchdog service for auto-recovery
 log INFO  "Enabling TIDAL Connect Watchdog Service."
-eval "echo \"$(cat templates/tidal-watchdog.service.tpl)\"" >/etc/systemd/system/tidal-watchdog.service
+render_template templates/tidal-watchdog.service.tpl PWD >"${UNIT_DIR}"/tidal-watchdog.service
 
 systemctl enable tidal-watchdog.service
 
@@ -446,7 +475,8 @@ else
   log INFO "AudioControl2 not found - skipping UI integration (metadata will still work via JSON file)."
 fi
 
-# Add TIDAL Connect Source to Beocreate
+# Add TIDAL Connect Source to Beocreate (only HiFiBerryOS has it)
+if [ -d "$(dirname "${BEOCREATE_SYMLINK_FOLDER}")" ]; then
 log INFO "Adding TIDAL Connect Source to Beocreate."
 if [ -L "${BEOCREATE_SYMLINK_FOLDER}" ]; then
   # Already installed... remove symlink and re-install
@@ -457,6 +487,7 @@ fi
 log INFO "Adding TIDAL Connect Source to Beocreate UI."
 ln -s ${PWD}/beocreate/beo-extensions/tidal ${BEOCREATE_SYMLINK_FOLDER}
 log INFO "Finished adding TIDAL Connect Source to Beocreate."
+fi
 
         # Ensure scripts are executable
         log INFO "Setting script permissions."
@@ -480,8 +511,10 @@ fi
 log INFO "Starting TIDAL Connect Service."
 ./start-tidal-service.sh
 
-log INFO "Restarting Beocreate 2 Service."
-./restart_beocreate2
+if [ -d "$(dirname "${BEOCREATE_SYMLINK_FOLDER}")" ]; then
+  log INFO "Restarting Beocreate 2 Service."
+  ./restart_beocreate2
+fi
 
 log INFO "=========================================="
 log INFO "TIDAL Connect Installation Complete!"

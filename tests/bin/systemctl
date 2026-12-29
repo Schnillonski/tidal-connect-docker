@@ -1,0 +1,3 @@
+#!/bin/bash
+# stand-in for systemctl
+echo "systemctl $*" >> "$FAKE/log"

@@ -1,0 +1,3 @@
+#!/bin/bash
+# stand-in for avahi-browse
+cat "$FAKE/mdns"

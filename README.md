@@ -51,6 +51,8 @@ This port does much more than just providing the docker image with TIDAL Connect
 
 # Installation
 
+Needs a Raspberry Pi 3 or newer: the Tidal program is built for ARMv8.
+
 1. SSH into your Raspberry and clone/copy this repository onto your system. 
 ```
 # On HifiberryOS
@@ -64,10 +66,20 @@ cd /data && \
 ```
 # On HifiBerryOS
 ./install_hifiberry.sh
+
+# On Raspberry Pi OS (needs Docker with Compose, and avahi-daemon)
+sudo ./install_hifiberry.sh
 ```
 
+To build the image yourself (about 120 MB instead of 575 MB, from Debian's signed packages) use
+`BUILD_OR_PULL=build DOCKER_IMAGE=tidal-connect:local ./install_hifiberry.sh`.
 
-Other PiOS (e.g. Raspbian), you can find the docker-compose scripts in the Docker folder.
+The settings are in `Docker/.env` and are kept when you install again. Besides those of the installer:
+
+| Setting | Meaning |
+|---|---|
+| `ALSA_MIXER` | Volume control that follows the phone. Chosen automatically if not set (`Digital`, `PCM`, `Master`, ...); `docker exec tidal_connect amixer scontrols` lists them |
+| `LOG_LEVEL` | Detail of the Tidal program's log, 0 to 6 (default 3) |
 
 ## What Gets Installed
 
@@ -132,7 +144,8 @@ Usage:
     [-b <BEOCREATE_SYMLINK_FOLDER>] \
     [-d <DOCKER_DNS>] \
     [-i <Docker Image>] \
-    [-p <build|pull>]
+    [-p <build|pull>] \
+    [-o <PLAYBACK_DEVICE>]
 
 Defaults:
   FRIENDLY_NAME:            hifiberry

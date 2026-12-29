@@ -2,15 +2,16 @@
 # Wait for mDNS registration to clear before restarting
 # Handles both normal restarts and cold boot scenarios
 
+. "$(dirname "$(readlink -f "$0")")/lib.sh"
+ENV_FILE="$(dirname "$(readlink -f "$0")")/Docker/.env"
+
 FRIENDLY_NAME="${1}"
 MAX_WAIT="${2:-15}"
 CHECK_INTERVAL="${3:-2}"
 
 # If we can't get the friendly name, fall back to minimum safe delay
 if [ -z "$FRIENDLY_NAME" ]; then
-    if [ -f "Docker/.env" ]; then
-        FRIENDLY_NAME=$(grep "^FRIENDLY_NAME=" Docker/.env | cut -d= -f2)
-    fi
+    FRIENDLY_NAME=$(get_config "$ENV_FILE" FRIENDLY_NAME)
 fi
 
 if [ -z "$FRIENDLY_NAME" ]; then
@@ -38,7 +39,7 @@ if check_avahi_collision; then
     sleep 3
     
     # Wait for it to become active
-    local waited=0
+    waited=0
     while [ $waited -lt 10 ]; do
         if systemctl is-active --quiet avahi-daemon; then
             echo "   Avahi restarted successfully"
@@ -60,6 +61,22 @@ if ! command -v avahi-browse &> /dev/null; then
     exit 0
 fi
 
+# avahi-browse -p writes special characters as \ and three decimal digits (a space is \032),
+# dots and backslashes with a \ in front
+avahi_escape() {
+    local LC_ALL=C text="$1" out="" i c
+    for ((i = 0; i < ${#text}; i++)); do
+        c=${text:i:1}
+        case "$c" in
+            [a-zA-Z0-9_-]) out+=$c ;;
+            . | \\) out+="\\$c" ;;
+            *) out+=$(printf '\\%03d' "$(($(printf '%d' "'$c") & 255))") ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+ESCAPED_NAME=$(avahi_escape "$FRIENDLY_NAME")
+
 echo "Waiting for mDNS name '$FRIENDLY_NAME' to clear..."
 
 elapsed=0
@@ -68,7 +85,7 @@ consecutive_clears=0
 while [ $elapsed -lt $MAX_WAIT ]; do
     # Check if the name is still registered
     # We want to see it disappear, then stay gone for at least 2 checks
-    if timeout 2 avahi-browse -t -p -r _tidalconnect._tcp 2>/dev/null | grep -q "$FRIENDLY_NAME"; then
+    if timeout 2 avahi-browse -t -p -r _tidalconnect._tcp 2>/dev/null | grep -qF ";$ESCAPED_NAME;"; then
         echo "  mDNS name still registered (${elapsed}s)"
         consecutive_clears=0
     else

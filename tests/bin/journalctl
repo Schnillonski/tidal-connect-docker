@@ -1,0 +1,4 @@
+#!/bin/bash
+# stand-in for journalctl
+[ -e "$FAKE/collision" ] && echo "avahi-daemon: name collision"
+exit 0

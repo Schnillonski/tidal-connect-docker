@@ -16,6 +16,8 @@ if ! command -v docker &> /dev/null; then
     exit 1
 fi
 
+cd "$(dirname "$(readlink -f "$0")")" || exit 1
+. ./lib.sh
 ENV_FILE="Docker/.env"
 
 if [ ! -f "$ENV_FILE" ]; then
@@ -64,8 +66,8 @@ fi
 # Update .env file
 echo ""
 echo "Updating configuration..."
-sed -i "s/^FRIENDLY_NAME=.*/FRIENDLY_NAME=${NEW_NAME}/" "$ENV_FILE"
-sed -i "s/^MODEL_NAME=.*/MODEL_NAME=${NEW_NAME}/" "$ENV_FILE"
+set_config "$ENV_FILE" FRIENDLY_NAME "$NEW_NAME"
+set_config "$ENV_FILE" MODEL_NAME "$NEW_NAME"
 
 echo "✓ Updated $ENV_FILE"
 echo ""

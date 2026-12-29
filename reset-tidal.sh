@@ -21,48 +21,43 @@ docker rm -f tidal_connect 2>/dev/null || true
 docker ps -a | grep tidal_connect | awk '{print $1}' | xargs -r docker rm -f 2>/dev/null || true
 echo "   ✓ Containers removed"
 
-# Clean up Docker networks
-echo "3. Cleaning Docker networks..."
-docker network prune -f 2>/dev/null || true
-echo "   ✓ Networks cleaned"
-
 # Restart Avahi to clear mDNS cache
-echo "4. Restarting Avahi (clears mDNS cache)..."
+echo "3. Restarting Avahi (clears mDNS cache)..."
 systemctl restart avahi-daemon
 sleep 2
 echo "   ✓ Avahi restarted"
 
 # Reload ALSA if it's available
 if command -v alsactl &> /dev/null; then
-    echo "5. Reloading ALSA state..."
+    echo "4. Reloading ALSA state..."
     alsactl restore 2>/dev/null || true
     echo "   ✓ ALSA reloaded"
 else
-    echo "5. ALSA tools not available, skipping..."
+    echo "4. ALSA tools not available, skipping..."
 fi
 
 # Reset systemd failed states
-echo "6. Resetting systemd failed states..."
+echo "5. Resetting systemd failed states..."
 systemctl reset-failed tidal.service 2>/dev/null || true
 systemctl reset-failed tidal-volume-bridge.service 2>/dev/null || true
 systemctl reset-failed tidal-watchdog.service 2>/dev/null || true
 echo "   ✓ Failed states reset"
 
 # Wait for mDNS to clear
-echo "7. Waiting for mDNS to clear..."
+echo "6. Waiting for mDNS to clear..."
 sleep 5
 echo "   ✓ Wait complete"
 
 # Start services in order
-echo "8. Starting Tidal Connect service..."
+echo "7. Starting Tidal Connect service..."
 systemctl start tidal.service
 sleep 3
 
-echo "9. Starting Volume Bridge..."
+echo "8. Starting Volume Bridge..."
 systemctl start tidal-volume-bridge.service
 sleep 2
 
-echo "10. Starting Watchdog..."
+echo "9. Starting Watchdog..."
 systemctl start tidal-watchdog.service
 sleep 2
 
